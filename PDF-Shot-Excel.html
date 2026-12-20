@@ -2,6 +2,11 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<script>
+  // Excel出力設定：下の2つの数値を変更し、保存してブラウザを再読み込みしてください。
+  const EXCEL_PADDING_PX = 20;     // 画像の上下と左右の最小余白（px、0～272の整数）
+  const EXCEL_SCALE_PERCENT = 80; // セルに収めた画像の表示倍率（%、1～100。100で縮小なし）
+</script>
 <title>PDF切り出し → Excel</title>
 
 
@@ -316,21 +321,32 @@ $('clear').onclick=async()=>{if(confirm('保存済みの画像をすべて削除
 $('export').onclick=async()=>{
   let shots=await allShots();if(!shots.length)return toast('画像がありません');
   if($('sortp').checked)shots.sort((a,b)=>a.page-b.page||a.id-b.id);
-  const MAXW=640,MAXH=539; // 行高上限409pt≒545px
+  const PAD=EXCEL_PADDING_PX;
+  if(!Number.isInteger(PAD)||PAD<0||PAD>272)
+    return toast('EXCEL_PADDING_PX は0～272の整数にしてください');
+  if(!Number.isFinite(EXCEL_SCALE_PERCENT)||EXCEL_SCALE_PERCENT<1||EXCEL_SCALE_PERCENT>100)
+    return toast('EXCEL_SCALE_PERCENT は1～100の数値にしてください');
+  const SCALE=EXCEL_SCALE_PERCENT/100;
+  const MAXW=640, CELL_W=Math.round(MAXW*SCALE)+2*PAD;
+  const MAXH=Math.floor(409/0.75)-2*PAD; // 行高の上限は409pt
+  const EMU=9525; // 96dpiで1pxに相当する描画座標の単位
   await excelReady; const wb=new ExcelJS.Workbook(),ws=wb.addWorksheet('Sheet1');
-  ws.columns=[{width:3},{width:6},{width:9},{width:MAXW/7+2}];
+  ws.columns=[{width:3},{width:6},{width:9},{width:Math.ceil(CELL_W/7*256)/256}];
   const header=ws.getRow(2);
   header.values=[undefined,'No.','ページ','画像'];
   header.eachCell(cell=>cell.font={bold:true});
   let r=3;
   for(const s of shots){
-    const k=Math.min(1,MAXW/s.w,MAXH/s.h),w=Math.round(s.w*k),h=Math.round(s.h*k);
+    const k=SCALE*Math.min(1,MAXW/s.w,MAXH/s.h),w=Math.max(1,Math.round(s.w*k)),h=Math.max(1,Math.round(s.h*k));
     const row=ws.getRow(r);
     row.values=[undefined,r-2,'p.'+s.page,''];
-    row.height=h*0.75+4;
+    row.height=(h+2*PAD)*0.75;
     row.alignment={vertical:'top',wrapText:true};
     const id=wb.addImage({buffer:await s.blob.arrayBuffer(),extension:'png'});
-    ws.addImage(id,{tl:{col:3,row:r-1},ext:{width:w,height:h}});
+    // D列の中央に置き、画像の元データはそのまま保持する。
+    const tl={nativeCol:3,nativeRow:r-1,
+      nativeColOff:Math.round((CELL_W-w)*EMU/2),nativeRowOff:PAD*EMU};
+    ws.addImage(id,{tl,ext:{width:w,height:h}});
     r++;
   }
   const buf=await wb.xlsx.writeBuffer();
